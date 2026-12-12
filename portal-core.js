@@ -3402,7 +3402,14 @@
         fetchComTimeoutSeguranca(API_PADRAO_URL, { method: 'POST', body: JSON.stringify({ action: 'getAlunosParaPainelSuspensao' }) }).then(r => r.text()).then(t => salvarRespostaNoCacheInstantaneo('getAlunosParaPainelSuspensao', { action: 'getAlunosParaPainelSuspensao' }, t)).catch(() => {}),
         fetchComTimeoutSeguranca(API_PADRAO_URL, { method: 'POST', body: JSON.stringify({ action: 'listarAtendimentosAlunos' }) }).then(r => r.text()).then(t => salvarRespostaNoCacheInstantaneo('listarAtendimentosAlunos', { action: 'listarAtendimentosAlunos' }, t)).catch(() => {}),
         fetchComTimeoutSeguranca(API_PADRAO_URL, { method: 'POST', body: JSON.stringify({ action: 'listarAtividadesUnificadas' }) }).then(r => r.text()).then(t => salvarRespostaNoCacheInstantaneo('listarAtividadesUnificadas', { action: 'listarAtividadesUnificadas' }, t)).catch(() => {}),
-        fetchComTimeoutSeguranca(API_PADRAO_URL, { method: 'POST', body: JSON.stringify({ action: 'buscarFrequenciasGerenciamento', mes: '', semestre: '', eletiva: '', professor: '' }) }).then(r => r.json()).then(arr => { if (Array.isArray(arr)) salvarNoLocalStorageSeguro(KEY_FREQ_ELETIVAS_LANCAMENTOS, arr.slice(0, 1500)); }).catch(() => {}),
+        fetchComTimeoutSeguranca(API_PADRAO_URL, { method: 'POST', body: JSON.stringify({ action: 'buscarFrequenciasGerenciamento', mes: '', semestre: '', eletiva: '', professor: '' }) }).then(r => r.json()).then(arr => {
+  if (Array.isArray(arr)) {
+    salvarNoLocalStorageSeguro(KEY_FREQ_ELETIVAS_LANCAMENTOS, arr);
+    Object.keys(localStorage).forEach(k => {
+      if (k.includes('getRelatorioFaltas') || k.includes('buscarFrequenciasGerenciamento')) localStorage.removeItem(k);
+    });
+  }
+}).catch(() => {}),
         fetchComTimeoutSeguranca(API_PADRAO_URL, { method: 'POST', body: JSON.stringify({ action: 'listarSituacaoAlunos' }) }).then(r => r.text()).then(t => salvarRespostaNoCacheInstantaneo('listarSituacaoAlunos', { action: 'listarSituacaoAlunos' }, t)).catch(() => {}),
         fetchComTimeoutSeguranca(API_PADRAO_URL, { method: 'POST', body: JSON.stringify({ action: 'listarAee' }) }).then(r => r.text()).then(t => salvarRespostaNoCacheInstantaneo('listarAee', { action: 'listarAee' }, t)).catch(() => {}),
         fetchComTimeoutSeguranca(API_PADRAO_URL, { method: 'POST', body: JSON.stringify({ action: 'listarBuscaAtiva' }) }).then(r => r.text()).then(t => salvarRespostaNoCacheInstantaneo('listarBuscaAtiva', { action: 'listarBuscaAtiva' }, t)).catch(() => {})
@@ -3758,12 +3765,174 @@
         return JSON.stringify({ success: true, lista: vals });
       }
     }
+// CÁLCULO INSTANTÂNEO EM CACHE PARA ABA 2 (GERIR FREQUÊNCIAS) E ABA 3 (RELATÓRIO MENSAL DE FALTAS DE ELETIVAS)
+    if (action === 'buscarFrequenciasGerenciamento' || action === 'getRelatorioFaltas') {
+      const freqsElet = JSON.parse(localStorage.getItem(KEY_FREQ_ELETIVAS_LANCAMENTOS) || '[]');
+      const matSalvas = JSON.parse(localStorage.getItem(KEY_MATRICULAS_ELETIVAS_OFFLINE) || '[]');
+      const catSalvo = JSON.parse(localStorage.getItem(KEY_CATALOGO_ELETIVAS_OFFLINE) || 'null');
+      const catalogo = (catSalvo && Array.isArray(catSalvo.catalogo)) ? catSalvo.catalogo : [];
 
-    if (action === 'buscarMapeamentoSala') {
-      const sAlvo = normalizarSeriePadraoCore(bodyObj.serie || "");
-      const mapaSalvos = JSON.parse(localStorage.getItem('cache_todos_mapas_salvos_v4') || '{}');
-      if (mapaSalvos[sAlvo]) {
-        return JSON.stringify({ success: true, encontrado: true, dados: mapaSalvos[sAlvo] });
+      if (freqsElet.length > 0) {
+        const mapaMesesNomeParaNumero = {
+          'JANEIRO': 1, 'FEVEREIRO': 2, 'MARÇO': 3, 'MARCO': 3, 'ABRIL': 4,
+          'MAIO': 5, 'JUNHO': 6, 'JULHO': 7, 'AGOSTO': 8, 'SETEMBRO': 9,
+          'OUTUBRO': 10, 'NOVEMBRO': 11, 'DEZEMBRO': 12
+        };
+
+        const extrairMesNumeroDeFiltro = (mVal) => {
+          const s = String(mVal || '').trim().toUpperCase();
+          if (!s || s === 'TODOS' || s === 'ANO INTEIRO') return 0;
+          if (mapaMesesNomeParaNumero[s]) return mapaMesesNomeParaNumero[s];
+          const n = parseInt(s, 10);
+          return (!isNaN(n) && n >= 1 && n <= 12) ? n : 0;
+        };
+
+        const extrairMesDaDataAula = (dataStr) => {
+          const s = String(dataStr || '').trim();
+          const mBr = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+          if (mBr) return parseInt(mBr[2], 10);
+          const mIso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+          if (mIso) return parseInt(mIso[2], 10);
+          return 0;
+        };
+
+        const dFiltro = bodyObj.dados || bodyObj.filtros || bodyObj || {};
+        const mesAlvoNum = extrairMesNumeroDeFiltro(dFiltro.mes || bodyObj.mes);
+        const semAlvo = String(dFiltro.semestre || dFiltro.ano || bodyObj.semestre || bodyObj.ano || '').trim();
+        const eletAlvo = String(dFiltro.eletiva || bodyObj.eletiva || '').trim().toUpperCase();
+        const codEletAlvo = extrairCodigoEletivaCore(eletAlvo);
+        const profAlvo = String(dFiltro.professor || bodyObj.professor || '').trim().toUpperCase();
+
+        // Se for a requisição geral sem filtro (usada pelo próprio pré-carregamento em background), deixa ir na planilha atualizar o cache!
+        const ehSyncGeralBackground = (action === 'buscarFrequenciasGerenciamento' && !mesAlvoNum && !semAlvo && !eletAlvo && !profAlvo && navigator.onLine);
+        if (!ehSyncGeralBackground) {
+          // Filtra os lançamentos da eletiva/mês/semestre instantaneamente do cache
+          const lancamentosFiltrados = freqsElet.filter(f => {
+            const semReg = String(f.semestre || f.ano || '').trim();
+            const eletReg = String(f.eletiva || '').trim().toUpperCase();
+            const codReg = extrairCodigoEletivaCore(eletReg);
+            const profReg = String(f.professor || '').trim().toUpperCase();
+            const mesReg = extrairMesDaDataAula(f.data);
+
+            const bateSem = !semAlvo || !semReg || semReg === semAlvo;
+            const bateMes = !mesAlvoNum || mesReg === mesAlvoNum;
+            const bateElet = !eletAlvo || eletReg === eletAlvo || (codEletAlvo && codReg === codEletAlvo) || eletReg.includes(eletAlvo) || eletAlvo.includes(eletReg);
+
+            // Se a eletiva já foi selecionada, não bloqueia caso o nome do professor na chamada antiga estivesse diferente/vazio
+            const bateProf = !profAlvo || eletAlvo !== '' || profReg.includes(profAlvo) || profAlvo.includes(profReg);
+
+            return bateSem && bateMes && bateElet && bateProf;
+          });
+
+          // 1. Retorno instantâneo para a Aba 2 (Gerir Frequências do Professor)
+          if (action === 'buscarFrequenciasGerenciamento') {
+            return JSON.stringify(lancamentosFiltrados);
+          }
+
+          // 2. Cálculo instantâneo para a Aba 3 (Relatório Mensal de Faltas - PDF)
+          if (action === 'getRelatorioFaltas') {
+            const datasAulasSet = new Set();
+            const mapaFaltasPorAluno = {};
+            let seriePadraoDaEletiva = '';
+
+            // Localiza a série/turma padrão da eletiva no catálogo caso o aluno não esteja na aba de matrículas
+            const catItem = catalogo.find(c =>
+              (!semAlvo || c.ano === semAlvo) &&
+              (c.nome.toUpperCase() === eletAlvo || (codEletAlvo && extrairCodigoEletivaCore(c.nome) === codEletAlvo))
+            );
+            if (catItem && catItem.turma) {
+              seriePadraoDaEletiva = window.abreviarSerieParaExibicao(catItem.turma);
+            }
+
+            // Mapeia todos os alunos matriculados nesta eletiva
+            const alunosUniversal = JSON.parse(localStorage.getItem(window.KEY_ALUNOS_UNIVERSAL_EEMTI) || '[]');
+            const mapaTurmaUniversal = {};
+            alunosUniversal.forEach(a => {
+              if (a && a.nome) mapaTurmaUniversal[a.nome] = window.abreviarSerieParaExibicao(a.serie);
+            });
+
+            matSalvas.forEach(m => {
+              const bateSemMat = !semAlvo || m.ano === semAlvo;
+              const bateEletMat = !eletAlvo || m.eletiva === eletAlvo || (codEletAlvo && m.codigo === codEletAlvo);
+              if (bateSemMat && bateEletMat && m.aluno) {
+                const nomeLimpo = String(m.aluno).replace(/\s+/g, ' ').trim().toUpperCase();
+                if (!mapaFaltasPorAluno[nomeLimpo]) {
+                  mapaFaltasPorAluno[nomeLimpo] = {
+                    nome: nomeLimpo,
+                    aluno: nomeLimpo,
+                    turma: window.abreviarSerieParaExibicao(m.serie) || mapaTurmaUniversal[nomeLimpo] || seriePadraoDaEletiva || '-',
+                    serie: window.abreviarSerieParaExibicao(m.serie) || mapaTurmaUniversal[nomeLimpo] || seriePadraoDaEletiva || '-',
+                    datasSet: new Set()
+                  };
+                }
+              }
+            });
+
+            // Contabiliza todas as datas de aula e cada aluno faltoso registrado nas chamadas do período!
+            lancamentosFiltrados.forEach(f => {
+              const dataAula = String(f.data || '').trim();
+              if (dataAula) datasAulasSet.add(dataAula);
+
+              const serieDaChamada = window.abreviarSerieParaExibicao(f.serie || f.turma || '') || seriePadraoDaEletiva || '-';
+              const listaFaltosos = Array.isArray(f.faltososLista)
+                ? f.faltososLista
+                : String(f.faltosos || '').split(',');
+
+              listaFaltosos.forEach(nomeBruto => {
+                const nomeAl = String(nomeBruto || '').replace(/\s+/g, ' ').trim().toUpperCase();
+                if (!nomeAl || nomeAl === '-' || nomeAl === 'NENHUM') return;
+
+                if (!mapaFaltasPorAluno[nomeAl]) {
+                  mapaFaltasPorAluno[nomeAl] = {
+                    nome: nomeAl,
+                    aluno: nomeAl,
+                    turma: mapaTurmaUniversal[nomeAl] || serieDaChamada,
+                    serie: mapaTurmaUniversal[nomeAl] || serieDaChamada,
+                    datasSet: new Set()
+                  };
+                }
+                if (dataAula) {
+                  mapaFaltasPorAluno[nomeAl].datasSet.add(dataAula);
+                }
+              });
+            });
+
+            // Ordena as datas cronologicamente
+            const ordenarDatasBr = (a, b) => converterDataParaTimestampLocal(a) - converterDataParaTimestampLocal(b);
+            const datasAulasOrdenadas = Array.from(datasAulasSet).sort(ordenarDatasBr);
+
+            const relatorioAlunos = Object.values(mapaFaltasPorAluno)
+              .map(item => {
+                const datasFaltasArr = Array.from(item.datasSet).sort(ordenarDatasBr);
+                const diasFaltosos = datasFaltasArr.length;
+                const totalFaltas = diasFaltosos * 2; // Regra Oficial: Cada dia faltoso = 2 faltas (2 tempos)
+                return {
+                  nome: item.nome,
+                  aluno: item.nome,
+                  turma: item.turma,
+                  serie: item.serie,
+                  diasFaltosos: diasFaltosos,
+                  qtdDias: diasFaltosos,
+                  datasFaltas: datasFaltasArr.join(', '),
+                  datas: datasFaltasArr,
+                  totalFaltas: totalFaltas,
+                  faltas: totalFaltas
+                };
+              })
+              .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+
+            return JSON.stringify({
+              success: true,
+              diasAulaLancados: datasAulasOrdenadas.length,
+              totalDiasAula: datasAulasOrdenadas.length,
+              datasAulas: datasAulasOrdenadas.join(', '),
+              datasAulasLista: datasAulasOrdenadas,
+              alunos: relatorioAlunos,
+              lista: relatorioAlunos,
+              relatorio: relatorioAlunos
+            });
+          }
+        }
       }
     }
 
@@ -4228,10 +4397,15 @@
                 cacheUltimasReservasCarregadas = resJson.lista;
               }
               if (action === 'fazerLogin' || ACOES_MUTACAO_CADASTROS.includes(action)) {
-                if (resJson && (resJson.success || resJson.msg)) {
-                  setTimeout(() => window.executarPreCarregamentoTotalOffline(true), 300);
-                }
-              }
+  if (resJson && (resJson.success || resJson.msg)) {
+    if (action === 'salvarFrequencia' || action === 'excluirFrequencia') {
+      Object.keys(localStorage).forEach(k => {
+        if (k.includes('getRelatorioFaltas') || k.includes('buscarFrequenciasGerenciamento')) localStorage.removeItem(k);
+      });
+    }
+    setTimeout(() => window.executarPreCarregamentoTotalOffline(true), 300);
+  }
+}
             } catch (e) {}
           }
         }).catch(() => {});
@@ -4591,11 +4765,11 @@
     return 38;
   };
 // =========================================================================
-  // 12. MOTOR OFICIAL DE REGRAS CRO (HISTÓRICO COMPLETO FEV A DEZ + PDF FUNCIONANDO)
-  // Regra 01: 1º ao 3º CRO leve válido = 0 pts perdidos (Nota 10,00) | 4º = -1 pt (9,00) | 5º = -2 pts (8,00)...
-  // Regra 03: Cada 3 "Chegou atrasado no início da aula" = 1 CRO leve válido
-  // Regra 04: 1 Ocorrência Grave ([GRAVE] ou GRAU II) = Nota 0,00 imediata
-  // Regra 05: Cumulativo durante o Semestre (1º Sem = 1º e 2º Bim | 2º Sem = 3º e 4º Bim)
+  // 12. MOTOR OFICIAL DE REGRAS CRO (NOTA POR BIMESTRE | SUSPENSÃO POR SEMESTRE)
+  // Regra 01: 1º ao 3º CRO leve válido no bimestre = 0 pts perdidos (Nota 10,00) | 4º = -1 pt (9,00) | 5º = -2 pts (8,00)...
+  // Regra 03: Cada 3 "Chegou atrasado no início da aula" no bimestre = 1 CRO leve válido
+  // Regra 04: 1 Ocorrência Grave ([GRAVE] ou GRAU II) no bimestre = Nota 0,00 imediata naquele bimestre
+  // Regra 05: Nota NÃO é acumulativa entre bimestres — cada bimestre inicia com 10,00
   // =========================================================================
   let cacheOcorrenciasPorTurmaNotas = {};
   let ultimaTurmaBuscadaNotas = '';
@@ -4616,12 +4790,12 @@
     return 'LEVE';
   };
 
-  window.calcularResultadoCroAcumuladoEEMTI = function(listaOcorrenciasAcumuladasNoSemestre) {
+  window.calcularResultadoCroAcumuladoEEMTI = function(listaOcorrenciasNoBimestre) {
     let levesDiretas = 0;
     let atrasosInicio = 0;
     let graves = 0;
 
-    (listaOcorrenciasAcumuladasNoSemestre || []).forEach(o => {
+    (listaOcorrenciasNoBimestre || []).forEach(o => {
       const desc = o.ocorrencia || o.descricao || o.tipo || '';
       const grav = o.gravidade || '';
       const tipo = window.classificarRegistroCroEEMTI(desc, grav);
@@ -4645,7 +4819,7 @@
     }
 
     return {
-      totalBruto: (listaOcorrenciasAcumuladasNoSemestre || []).length,
+      totalBruto: (listaOcorrenciasNoBimestre || []).length,
       nota: notaFinal,
       nota1Casa: notaFinal.toFixed(1).replace('.', ','),
       notaFormatada: notaFinal.toFixed(2).replace('.', ','),
@@ -4697,8 +4871,6 @@
       }
     }
 
-    // Datas oficiais do calendário letivo 2026:
-    // 1º Bim: 02/02 a 17/04 | 2º Bim: 20/04 a 30/06 | 3º Bim: 29/07 a 07/10 | 4º Bim: 08/10 a 22/12
     const dt = new Date(ts);
     const mes = dt.getMonth() + 1;
     const dia = dt.getDate();
@@ -4717,13 +4889,11 @@
       }
     });
 
-    // Regra 05: Acúmulo por Semestre!
-    // 1º Semestre: 1º Bim = [1] | 2º Bim = [1 + 2]
-    // 2º Semestre: 3º Bim = [3] | 4º Bim = [3 + 4]
+    // Regra Atualizada: Cada bimestre inicia com 10,00 (NÃO acumula nota entre bimestres)
     const r1 = window.calcularResultadoCroAcumuladoEEMTI(ocosPorBim[1]);
-    const r2 = window.calcularResultadoCroAcumuladoEEMTI(ocosPorBim[1].concat(ocosPorBim[2]));
+    const r2 = window.calcularResultadoCroAcumuladoEEMTI(ocosPorBim[2]);
     const r3 = window.calcularResultadoCroAcumuladoEEMTI(ocosPorBim[3]);
-    const r4 = window.calcularResultadoCroAcumuladoEEMTI(ocosPorBim[3].concat(ocosPorBim[4]));
+    const r4 = window.calcularResultadoCroAcumuladoEEMTI(ocosPorBim[4]);
 
     r1.qtdSomenteNoBimestre = ocosPorBim[1].length;
     r2.qtdSomenteNoBimestre = ocosPorBim[2].length;
@@ -4767,7 +4937,6 @@
     }
   }
 
-  // Busca direto na planilha TODAS as ocorrências do aluno (incluindo Fevereiro a Junho) se o cache local estava cortado!
   async function garantirHistoricoCompletoAlunoDoServidor(nomeAluno, bimsCache) {
     if (!nomeAluno || !navigator.onLine || buscandoHistAlunoEmAndamento) return;
     if (cacheHistoricoCompletoPorAluno[nomeAluno]) return;
@@ -4783,7 +4952,6 @@
 
       if (resp && resp.success && Array.isArray(resp.ocorrencias)) {
         cacheHistoricoCompletoPorAluno[nomeAluno] = resp;
-        // Se a página historico-ocorrencias.html usa a variável global dadosAtuais, atualiza e re-renderiza a tela com Fevereiro a Dezembro!
         if (typeof dadosAtuais !== 'undefined' && dadosAtuais) {
           const qtdAntes = Array.isArray(dadosAtuais.ocorrencias) ? dadosAtuais.ocorrencias.length : 0;
           dadosAtuais.ocorrencias = resp.ocorrencias;
@@ -4804,7 +4972,7 @@
     }
   }
 
- async function gerarPdfHistoricoIndividualOficialCro(nomeAluno, listaOcorrencias, calc) {
+  async function gerarPdfHistoricoIndividualOficialCro(nomeAluno, listaOcorrencias, calc) {
     try {
       if (typeof Swal !== 'undefined') {
         Swal.fire({ title: 'Gerando Relatório PDF CRO...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
@@ -4821,19 +4989,19 @@
       let y = await window.desenharCabecalhoPadraoEEMTI(doc, {
         tituloDocumento: 'HISTÓRICO DISCIPLINAR OFICIAL DE OCORRÊNCIAS (CRO)',
         subtitulo1: `Aluno(a): ${nomeAluno}   |   Turma: ${serieExib}   |   Total no Ano: ${listaOcorrencias.length} registro(s)`,
-        subtitulo2: `Média Anual: ${calc.mediaAnual1Casa}   |   Fechamento 1º Sem: Nota ${calc[2].nota1Casa}   |   Fechamento 2º Sem (Zera no início do 3º Bim): Nota ${calc[4].nota1Casa}`,
+        subtitulo2: `Média Anual: ${calc.mediaAnual1Casa}   |   Regra CRO: Cada bimestre inicia com nota 10,0`,
         exibirMolduraFoto: true,
         fotoAlunoBase64: fotoServidor || infoCad.foto || ''
       });
 
       doc.autoTable({
         startY: y,
-        head: [['1º BIMESTRE\n(Início 1º Sem)', '2º BIMESTRE\n(Acum. 1º Sem)', '3º BIMESTRE\n(Novo Ciclo 2º Sem)', '4º BIMESTRE\n(Acum. 2º Sem)', 'MÉDIA ANUAL']],
+        head: [['1º BIMESTRE', '2º BIMESTRE', '3º BIMESTRE', '4º BIMESTRE', 'MÉDIA ANUAL']],
         body: [[
           `Nota: ${calc[1].nota1Casa}\n${calc[1].qtdSomenteNoBimestre} oc. ${calc[1].pontosPerdidosStr}`,
-          `Nota: ${calc[2].nota1Casa}\n${calc[2].qtdSomenteNoBimestre} oc. (${calc[2].totalBruto} no 1º Sem)\n${calc[2].pontosPerdidosStr}`,
-          `Nota: ${calc[3].nota1Casa}\n${calc[3].qtdSomenteNoBimestre} oc. (Zerou 1º Sem)\n${calc[3].pontosPerdidosStr}`,
-          `Nota: ${calc[4].nota1Casa}\n${calc[4].qtdSomenteNoBimestre} oc. (${calc[4].totalBruto} no 2º Sem)\n${calc[4].pontosPerdidosStr}`,
+          `Nota: ${calc[2].nota1Casa}\n${calc[2].qtdSomenteNoBimestre} oc. ${calc[2].pontosPerdidosStr}`,
+          `Nota: ${calc[3].nota1Casa}\n${calc[3].qtdSomenteNoBimestre} oc. ${calc[3].pontosPerdidosStr}`,
+          `Nota: ${calc[4].nota1Casa}\n${calc[4].qtdSomenteNoBimestre} oc. ${calc[4].pontosPerdidosStr}`,
           `${calc.mediaAnual1Casa}`
         ]],
         theme: 'grid',
@@ -4886,7 +5054,6 @@
   function ajustarLargurasTabelaHistoricoOcorrencias() {
     const ehCelular = window.innerWidth <= 768;
 
-    // 1. No celular, organiza os cartões de Bimestre em grade de 2 por linha para leitura perfeita
     if (ehCelular) {
       document.querySelectorAll('.row.g-2 > div, .row.g-3 > div').forEach(col => {
         const txt = (col.textContent || '').toUpperCase();
@@ -4897,7 +5064,6 @@
       });
     }
 
-    // 2. Ajusta a tabela de Histórico de Ocorrências conforme o dispositivo (PC vs Celular)
     document.querySelectorAll('table').forEach(tabela => {
       const thsTodos = Array.from(tabela.querySelectorAll('thead th'));
       const thObs = thsTodos.find(th => (th.textContent || '').toUpperCase().includes('OBSERVA'));
@@ -4906,18 +5072,14 @@
       if (!thObs) return;
 
       if (ehCelular) {
-        // MODO CELULAR: Oculta a coluna lateral de Observações e exibe a Observação dentro da coluna de Ocorrência!
         thObs.style.setProperty('display', 'none', 'important');
 
         if (thsVisiveis.length >= 3) {
-          // Nº (8%) | DATA/HORA (24%) | OCORRÊNCIA + OBSERVAÇÃO (68%)
           thsVisiveis[0].style.setProperty('width', '8%', 'important');
           thsVisiveis[0].style.setProperty('min-width', '26px', 'important');
-
           thsVisiveis[1].style.setProperty('width', '24%', 'important');
           thsVisiveis[1].style.setProperty('min-width', '74px', 'important');
           thsVisiveis[1].style.setProperty('white-space', 'normal', 'important');
-
           thsVisiveis[2].style.setProperty('width', '68%', 'important');
           thsVisiveis[2].style.setProperty('min-width', '0', 'important');
         }
@@ -4929,10 +5091,8 @@
           const tdOco = tds.find(td => td.querySelector('.badge')) || tds[tds.length - 2];
           const tdData = tds[1];
 
-          // Esconde a célula lateral de observação no celular
           tdObs.style.setProperty('display', 'none', 'important');
 
-          // Formata data e hora em 2 linhas no celular para economizar espaço lateral
           if (tdData && !tdData._eemtiDataMobFormatada) {
             tdData._eemtiDataMobFormatada = true;
             const partesData = (tdData.textContent || '').trim().split(/\s+/);
@@ -4941,7 +5101,6 @@
             }
           }
 
-          // Injeta a Observação dentro do card da Ocorrência no celular (se houver observação)
           const txtObs = (tdObs.textContent || '').trim();
           let boxObsMob = tdOco.querySelector('.box-obs-mobile-eemti');
           if (txtObs && txtObs !== '-') {
@@ -4960,20 +5119,16 @@
           }
         });
       } else {
-        // MODO COMPUTADOR: Mostra as 4 colunas lado a lado com Observações ampla (38%)
         thObs.style.removeProperty('display');
 
         if (thsVisiveis.length >= 4) {
           thsVisiveis[0].style.setProperty('width', '5%', 'important');
           thsVisiveis[0].style.setProperty('white-space', 'nowrap', 'important');
-
           thsVisiveis[1].style.setProperty('width', '15%', 'important');
           thsVisiveis[1].style.setProperty('min-width', '125px', 'important');
           thsVisiveis[1].style.setProperty('white-space', 'nowrap', 'important');
-
           thsVisiveis[2].style.setProperty('width', '42%', 'important');
           thsVisiveis[2].style.setProperty('min-width', '210px', 'important');
-
           thsVisiveis[3].style.setProperty('width', '38%', 'important');
           thsVisiveis[3].style.setProperty('min-width', '200px', 'important');
           thsVisiveis[3].style.setProperty('text-align', 'left', 'important');
@@ -4985,7 +5140,6 @@
           const tdObs = tds[tds.length - 1];
           tdObs.style.removeProperty('display');
 
-          // Remove o box mobile caso a pessoa redimensione a tela para PC
           const boxObsMob = tr.querySelector('.box-obs-mobile-eemti');
           if (boxObsMob) boxObsMob.remove();
 
@@ -5006,6 +5160,7 @@
       }
     });
   }
+
   function atualizarCardsETabelaHistoricoOcorrencias(bimsCache, todasOcoCache) {
     ajustarLargurasTabelaHistoricoOcorrencias();
 
@@ -5028,16 +5183,15 @@
     }
 
     const calc = window.calcularQuatroBimestresCroDoAlunoEEMTI(ocosDoAluno, bimsCache);
-    const res1Sem = calc[2];
-    const res2Sem = calc[4];
-    calc.resTotal = res2Sem;
+    const totalPerdidoAno = calc[1].pontosPerdidos + calc[2].pontosPerdidos + calc[3].pontosPerdidos + calc[4].pontosPerdidos;
+    const totalCrosValidosAno = calc[1].crosLevesValidos + calc[2].crosLevesValidos + calc[3].crosLevesValidos + calc[4].crosLevesValidos;
 
     // 1. Atualiza textos de Média e subtítulo explicativo
     document.querySelectorAll('small, span, div, b, strong').forEach(el => {
       if (el.children.length === 0) {
         const t = (el.textContent || '').trim();
-        if (t.includes('Cada bimestre inicia com 10,0 pontos') || t.includes('Regras CRO Semestrais:')) {
-          el.textContent = 'Regras CRO por Semestre (Zera ao fim do 2º Bim): 1º ao 3º leve = 10,0 | A partir do 4º leve = -1,0 pt | 3 Atrasos = 1 CRO | Grave = 0,0';
+        if (t.includes('Cada bimestre inicia com 10,0 pontos') || t.includes('Regras CRO')) {
+          el.textContent = 'Regras CRO por Bimestre (Nota inicia com 10,0 a cada bimestre): 1º ao 3º leve = 10,0 | A partir do 4º leve = -1,0 pt | 3 Atrasos = 1 CRO | Grave = 0,0';
         }
         if (t.startsWith('Média Disciplinar Anual:')) {
           el.textContent = `Média Disciplinar Anual: ${calc.mediaAnual1Casa}`;
@@ -5051,14 +5205,7 @@
       }
     });
 
-    // 2. Atualiza os 4 cards de Bimestre deixando claro que o 3º Bimestre reinicia do zero (2º Semestre)!
-    const sufixoSemestre = {
-      1: '1º Bim',
-      2: 'Acum. 1º Sem',
-      3: 'Novo 2º Sem',
-      4: 'Acum. 2º Sem'
-    };
-
+    // 2. Atualiza os 4 cards de Bimestre (nota individual por bimestre)
     [1, 2, 3, 4].forEach(numB => {
       const rotuloBim = `${numB}º BIMESTRE`;
       const elTituloBim = Array.from(document.querySelectorAll('div, span, small, strong, b, h6')).find(
@@ -5070,8 +5217,8 @@
         if (cardBim) {
           const info = calc[numB];
           const strPerdaClara = info.pontosPerdidos === 0
-            ? `(Sem perda • ${sufixoSemestre[numB]})`
-            : `(-${info.pontosPerdidos} pt${info.pontosPerdidos > 1 ? 's' : ''} • ${sufixoSemestre[numB]})`;
+            ? `(Sem perda • ${numB}º Bim)`
+            : `(-${info.pontosPerdidos} pt${info.pontosPerdidos > 1 ? 's' : ''} • ${numB}º Bim)`;
 
           cardBim.querySelectorAll('*').forEach(el => {
             const txt = (el.textContent || '').trim();
@@ -5096,14 +5243,14 @@
             }
             if ((/^\(-?\d+[,\.]?\d*\s*pt/i.test(txt) || txt.startsWith('(Sem perda')) && el.children.length <= 1) {
               if (txt !== strPerdaClara) el.textContent = strPerdaClara;
-              el.title = `${rotuloBim} (${sufixoSemestre[numB]}): ${info.crosLevesValidos} CRO(s) leve(s) válido(s) (${info.levesDiretas} leve + ${info.atrasosInicio} atrasos) | Graves: ${info.graves}`;
+              el.title = `${rotuloBim}: ${info.crosLevesValidos} CRO(s) leve(s) válido(s) (${info.levesDiretas} leve + ${info.atrasosInicio} atrasos) | Graves: ${info.graves}`;
             }
           });
         }
       }
     });
 
-    // 3. Atualiza o card "NO FILTRO" mostrando separadamente o desconto do 1º Semestre e do 2º Semestre!
+    // 3. Atualiza o card "NO FILTRO"
     const elTituloFiltro = Array.from(document.querySelectorAll('div, span, small, strong, b')).find(
       el => el.children.length === 0 && (el.textContent || '').trim().toUpperCase() === 'NO FILTRO'
     );
@@ -5114,13 +5261,13 @@
           if (el.children.length <= 1) {
             const txt = (el.textContent || '').trim();
             if (txt.includes('pt(s)') || txt.includes('1ºS:')) {
-              const novoDesconto = `1ºS: -${res1Sem.pontosPerdidos}pt | 2ºS: -${res2Sem.pontosPerdidos}pt`;
+              const novoDesconto = `-${totalPerdidoAno} pt(s) no ano`;
               if (txt !== novoDesconto) {
                 el.textContent = novoDesconto;
                 el.style.fontSize = '0.88rem';
               }
             } else if (txt.includes('Desconto no período') || txt.includes('CRO(s)') || txt.includes('1º Sem:')) {
-              el.textContent = `1º Sem: ${res1Sem.crosLevesValidos} CROs | 2º Sem: ${res2Sem.crosLevesValidos} CROs`;
+              el.textContent = `Total: ${totalCrosValidosAno} CRO(s) válidos`;
             }
           }
         });
@@ -5180,7 +5327,6 @@
         ? mapaPdtCache[serieAtual]
         : ((inpPdt && inpPdt.value && !inpPdt.value.toUpperCase().includes('ADMIN')) ? inpPdt.value.trim().toUpperCase() : 'NÃO ATRIBUÍDO');
 
-      // Lê exatamente as linhas e notas já calculadas pelas Regras CRO que estão visíveis na tabela da tela!
       const linhasTr = Array.from(document.querySelectorAll('tbody tr'));
       const linhasPdf = [];
 
@@ -5220,7 +5366,7 @@
 
       doc.autoTable({
         startY: y,
-        head: [['Nome do(a) Aluno(a)', '1º Bimestre\n(1º Sem)', '2º Bimestre\n(Acum. 1º Sem)', '3º Bimestre\n(Novo 2º Sem)', '4º Bimestre\n(Acum. 2º Sem)']],
+        head: [['Nome do(a) Aluno(a)', '1º Bimestre', '2º Bimestre', '3º Bimestre', '4º Bimestre']],
         body: linhasPdf,
         theme: 'grid',
         styles: {
@@ -5248,9 +5394,9 @@
           if (data.section === 'body' && data.column.index >= 1) {
             const valNum = parseFloat(String(data.cell.raw || '10').replace(',', '.'));
             if (!isNaN(valNum)) {
-              if (valNum === 10) data.cell.styles.textColor = [21, 128, 61]; // Verde
-              else if (valNum >= 7) data.cell.styles.textColor = [180, 83, 9]; // Laranja
-              else data.cell.styles.textColor = [220, 38, 38]; // Vermelho
+              if (valNum === 10) data.cell.styles.textColor = [21, 128, 61];
+              else if (valNum >= 7) data.cell.styles.textColor = [180, 83, 9];
+              else data.cell.styles.textColor = [220, 38, 38];
             }
           }
         }
@@ -5367,7 +5513,7 @@
           const infoB = resBim[b];
           const corNota = infoB.nota === 10 ? '#15803d' : (infoB.nota >= 7 ? '#d97706' : '#dc2626');
           const novoTxt = infoB.notaFormatada;
-          const resumoTooltip = `CROs Leves Válidos no Semestre: ${infoB.crosLevesValidos} (${infoB.levesDiretas} leve + ${infoB.atrasosInicio} atrasos = +${infoB.crosDeAtraso} CRO) | Graves: ${infoB.graves} | Perda: -${infoB.pontosPerdidos}`;
+          const resumoTooltip = `CROs Leves Válidos no ${b}º Bimestre: ${infoB.crosLevesValidos} (${infoB.levesDiretas} leve + ${infoB.atrasosInicio} atrasos = +${infoB.crosDeAtraso} CRO) | Graves: ${infoB.graves} | Perda: -${infoB.pontosPerdidos}`;
 
           if (tdBim.getAttribute('data-cro-aplicado') !== `${novoTxt}_${infoB.crosLevesValidos}_${infoB.graves}`) {
             tdBim.setAttribute('data-cro-aplicado', `${novoTxt}_${infoB.crosLevesValidos}_${infoB.graves}`);
@@ -5376,7 +5522,6 @@
         }
       });
 
-      // Intercepta o botão "Baixar PDF da Turma" para baixar o PDF com as notas exatas da tela e o cabeçalho com logo da escola!
       document.querySelectorAll('button, a.btn').forEach(btn => {
         const txtBtn = (btn.textContent || '').toUpperCase();
         if (txtBtn.includes('BAIXAR PDF DA TURMA') || txtBtn.includes('PDF DA TURMA')) {
