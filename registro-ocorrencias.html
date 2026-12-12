@@ -237,6 +237,65 @@
       position: relative;
       z-index: 5;
     }
+
+
+    .combo-ocorrencia-wrapper {
+      position: relative;
+    }
+    .combo-ocorrencia-input {
+      padding-right: 38px;
+      cursor: text;
+    }
+    .btn-toggle-combo-oco {
+      position: absolute;
+      right: 6px;
+      top: 50%;
+      transform: translateY(-50%);
+      border: none;
+      background: transparent;
+      color: #475569;
+      padding: 4px 8px;
+      cursor: pointer;
+      z-index: 6;
+    }
+    .btn-toggle-combo-oco:hover {
+      color: var(--azul-primario);
+    }
+    .dropdown-ocorrencias-custom {
+      position: absolute;
+      top: 100%;
+      left: 0;
+      right: 0;
+      z-index: 1055;
+      background: #ffffff;
+      border: 1px solid #94a3b8;
+      border-radius: 10px;
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.18);
+      max-height: 260px;
+      overflow-y: auto;
+      margin-top: 4px;
+      display: none;
+    }
+    .dropdown-ocorrencias-custom.aberto {
+      display: block;
+    }
+    .item-opcao-oco {
+      padding: 9px 12px;
+      font-size: 0.83rem;
+      font-weight: 600;
+      color: #1e293b;
+      border-bottom: 1px solid #f1f5f9;
+      cursor: pointer;
+      transition: background-color 0.12s ease;
+    }
+    .item-opcao-oco:last-child {
+      border-bottom: none;
+    }
+    .item-opcao-oco:hover,
+    .item-opcao-oco.ativo {
+      background-color: #eff6ff;
+      color: #15438c;
+    }
   </style>
   <script>
     const usuarioLogado = JSON.parse(localStorage.getItem('usuarioLogado') || 'null');
@@ -342,13 +401,24 @@
                   </div>
 
                   <div class="col-12">
-                    <label class="form-label">Ocorrência *</label>
-                    <select id="racTipoOcorrencia" class="form-select fw-bold" required onchange="aoSelecionarTipoOcorrenciaRac()"></select>
+                    <label class="form-label">Ocorrência * <small class="text-muted fw-normal">(Clique para ver a lista ou digite para filtrar)</small></label>
+                    <div class="combo-ocorrencia-wrapper" id="wrapperComboOcorrencia">
+                      <input type="text" id="racTipoOcorrenciaBusca" class="form-control fw-bold combo-ocorrencia-input"
+                             placeholder="Digite parte da ocorrência ou clique na seta para ver todas..."
+                             autocomplete="off"
+                             onfocus="abrirListaOcorrenciasRac(true)"
+                             oninput="filtrarListaOcorrenciasRac()">
+                      <button type="button" class="btn-toggle-combo-oco" tabindex="-1" title="Abrir/Fechar lista de ocorrências" onclick="alternarListaOcorrenciasRac()">
+                        <i class="bi bi-chevron-down fw-bold"></i>
+                      </button>
+                      <input type="hidden" id="racTipoOcorrencia" required>
+                      <div id="listaDropdownOcorrencias" class="dropdown-ocorrencias-custom"></div>
+                    </div>
                   </div>
 
                   <div class="col-12 col-md-4">
                     <label class="form-label">Gravidade (Preenchimento Automático)</label>
-                    <input type="text" id="racGravidade" class="form-control fw-bold bg-light text-danger" readonly value="Automático">
+                    <input type="text" id="racGravidade" class= "form-control fw-bold bg-light text-danger" readonly value="Automático">
                   </div>
                   <div class="col-12 col-md-8">
                     <label class="form-label">Observações / Detalhes Adicionais (Opcional)</label>
@@ -602,8 +672,148 @@
     // =========================================================
     // INICIALIZAÇÃO INSTANTÂNEA (FUNCIONA ONLINE E OFFLINE)
     // =========================================================
+    let catalogoOrdenadoCacheRac = [];
+
+    function normalizarTextoBuscaOco(str) {
+      return String(str || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toUpperCase()
+        .trim();
+    }
+
+    function obterCatalogoOrdenadoRac() {
+      const listaBase = (Array.isArray(catalogoTiposRac) && catalogoTiposRac.length > 0)
+        ? catalogoTiposRac
+        : CATALOGO_RAC_PADRAO;
+
+      return [...listaBase].sort((a, b) => {
+        const descA = String(a.descricao || '').trim().toUpperCase();
+        const descB = String(b.descricao || '').trim().toUpperCase();
+
+        const ehGraveA = descA.startsWith('[GRAVE') || descA.startsWith('[GRAVÍSSIMA') || descA.startsWith('[GRAVISSIMA');
+        const ehGraveB = descB.startsWith('[GRAVE') || descB.startsWith('[GRAVÍSSIMA') || descB.startsWith('[GRAVISSIMA');
+
+        if (ehGraveA !== ehGraveB) {
+          return ehGraveA ? 1 : -1;
+        }
+
+        const txtA = extrairTextoSemColchetesParaOrdem(a.descricao);
+        const txtB = extrairTextoSemColchetesParaOrdem(b.descricao);
+        return txtA.localeCompare(txtB, 'pt-BR', { sensitivity: 'base' });
+      });
+    }
+
+    function renderizarItensDropdownOcorrencias(listaFiltrada) {
+      const box = document.getElementById('listaDropdownOcorrencias');
+      if (!box) return;
+
+      if (!listaFiltrada || listaFiltrada.length === 0) {
+        box.innerHTML = `<div class="p-3 text-center text-muted small"><i class="bi bi-search me-1"></i>Nenhuma ocorrência encontrada com esse termo.</div>`;
+        return;
+      }
+
+      const valorAtual = document.getElementById('racTipoOcorrencia').value;
+      box.innerHTML = listaFiltrada.map(item => {
+        const descEsc = item.descricao.replace(/"/g, '&quot;');
+        const gravEsc = (item.gravidade || 'GRAU I (INFRAÇÕES LEVES)').replace(/"/g, '&quot;');
+        const ativoClass = item.descricao === valorAtual ? 'ativo' : '';
+        return `<div class="item-opcao-oco ${ativoClass}" data-desc="${descEsc}" data-grav="${gravEsc}" onmousedown="selecionarItemOcorrenciaRac(this)">${item.descricao}</div>`;
+      }).join('');
+    }
+
+    function abrirListaOcorrenciasRac(mostrarTodas = false) {
+      const box = document.getElementById('listaDropdownOcorrencias');
+      const inpBusca = document.getElementById('racTipoOcorrenciaBusca');
+      const valSel = document.getElementById('racTipoOcorrencia').value;
+      if (!box) return;
+
+      if (mostrarTodas || (valSel && inpBusca.value.trim() === valSel)) {
+        renderizarItensDropdownOcorrencias(catalogoOrdenadoCacheRac);
+      } else {
+        filtrarListaOcorrenciasRac();
+      }
+      box.classList.add('aberto');
+    }
+
+    function alternarListaOcorrenciasRac() {
+      const box = document.getElementById('listaDropdownOcorrencias');
+      if (!box) return;
+      if (box.classList.contains('aberto')) {
+        box.classList.remove('aberto');
+      } else {
+        abrirListaOcorrenciasRac(true);
+        document.getElementById('racTipoOcorrenciaBusca').focus();
+      }
+    }
+
+    function filtrarListaOcorrenciasRac() {
+      const inpBusca = document.getElementById('racTipoOcorrenciaBusca');
+      const hiddenVal = document.getElementById('racTipoOcorrencia');
+      const box = document.getElementById('listaDropdownOcorrencias');
+      const termo = normalizarTextoBuscaOco(inpBusca.value);
+
+      if (hiddenVal.value && normalizarTextoBuscaOco(hiddenVal.value) !== termo) {
+        hiddenVal.value = '';
+        document.getElementById('racGravidade').value = 'Automático';
+      }
+
+      const palavras = termo.split(/\s+/).filter(Boolean);
+      const filtradas = palavras.length === 0
+        ? catalogoOrdenadoCacheRac
+        : catalogoOrdenadoCacheRac.filter(item => {
+            const txtItem = normalizarTextoBuscaOco(item.descricao);
+            return palavras.every(p => txtItem.includes(p));
+          });
+
+      renderizarItensDropdownOcorrencias(filtradas);
+      if (box) box.classList.add('aberto');
+    }
+
+    function selecionarItemOcorrenciaRac(el) {
+      definirOcorrenciaSelecionadaRac(el.getAttribute('data-desc') || '', el.getAttribute('data-grav') || '');
+      const box = document.getElementById('listaDropdownOcorrencias');
+      if (box) box.classList.remove('aberto');
+    }
+
+    function definirOcorrenciaSelecionadaRac(descricao, gravidadeForcada = '') {
+      const inpBusca = document.getElementById('racTipoOcorrenciaBusca');
+      const hiddenVal = document.getElementById('racTipoOcorrencia');
+      const inpGrav = document.getElementById('racGravidade');
+
+      inpBusca.value = descricao || '';
+      hiddenVal.value = descricao || '';
+
+      if (!descricao) {
+        inpGrav.value = 'Automático';
+        return;
+      }
+
+      let grav = gravidadeForcada;
+      if (!grav) {
+        const itemCat = catalogoOrdenadoCacheRac.find(i => i.descricao === descricao);
+        grav = itemCat ? itemCat.gravidade : '';
+      }
+      if (!grav) {
+        const txt = descricao.toUpperCase();
+        if (txt.includes('GRAVÍSSIMA') || txt.includes('GRAVISSIMA')) grav = 'GRAU IV (INFRAÇÕES GRAVÍSSIMAS)';
+        else if (txt.includes('[GRAVE]')) grav = 'GRAU III (INFRAÇÕES MAIS GRAVES)';
+        else if (txt.includes('[MÉDIA]') || txt.includes('[MEDIA]')) grav = 'GRAU II (INFRAÇÕES MÉDIAS)';
+        else if (txt.includes('GRAU 0')) grav = 'GRAU 0 (ACOMPANHAMENTO)';
+        else grav = 'GRAU I (INFRAÇÕES LEVES)';
+      }
+      inpGrav.value = grav;
+    }
+
+    document.addEventListener('click', function(ev) {
+      const wrapper = document.getElementById('wrapperComboOcorrencia');
+      const box = document.getElementById('listaDropdownOcorrencias');
+      if (wrapper && box && !wrapper.contains(ev.target)) {
+        box.classList.remove('aberto');
+      }
+    });
+
     function popularCamposIniciaisRacNaTela() {
-      // 1. Garante que a lista de séries esteja sempre preenchida
       if (!Array.isArray(seriesListaRac) || seriesListaRac.length === 0) {
         if (Array.isArray(alunosListaLeveRac) && alunosListaLeveRac.length > 0) {
           const setS = new Set(alunosListaLeveRac.map(a => normalizarSeriePadrao(a.serie)).filter(Boolean));
@@ -631,38 +841,8 @@
         aoSelecionarSerieRac();
       }
 
-      // 2. Popula Catálogo de Tipos de Ocorrência RAC em Ordem Alfabética (A-Z) ignorando os nomes entre colchetes [...]!
-      const selTipo = document.getElementById('racTipoOcorrencia');
-      const tipoAnt = selTipo.value;
-      let htmlTipos = '<option value="">Selecione o tipo de ocorrência...</option>';
-
-      const listaBase = (Array.isArray(catalogoTiposRac) && catalogoTiposRac.length > 0)
-        ? catalogoTiposRac
-        : CATALOGO_RAC_PADRAO;
-
-      const catalogoOrdenadoAZ = [...listaBase].sort((a, b) => {
-        const descA = String(a.descricao || '').trim().toUpperCase();
-        const descB = String(b.descricao || '').trim().toUpperCase();
-
-        // Verifica se começa com [GRAVE] ou [GRAVÍSSIMA] para jogar para o final da lista
-        const ehGraveA = descA.startsWith('[GRAVE') || descA.startsWith('[GRAVÍSSIMA') || descA.startsWith('[GRAVISSIMA');
-        const ehGraveB = descB.startsWith('[GRAVE') || descB.startsWith('[GRAVÍSSIMA') || descB.startsWith('[GRAVISSIMA');
-
-        if (ehGraveA !== ehGraveB) {
-          return ehGraveA ? 1 : -1;
-        }
-
-        const txtA = extrairTextoSemColchetesParaOrdem(a.descricao);
-        const txtB = extrairTextoSemColchetesParaOrdem(b.descricao);
-        return txtA.localeCompare(txtB, 'pt-BR', { sensitivity: 'base' });
-      });
-
-      catalogoOrdenadoAZ.forEach(item => {
-        htmlTipos += `<option value="${item.descricao}" data-grav="${item.gravidade || 'GRAU I (INFRAÇÕES LEVES)'}">${item.descricao}</option>`;
-      });
-
-      selTipo.innerHTML = htmlTipos;
-      if (tipoAnt) selTipo.value = tipoAnt;
+      catalogoOrdenadoCacheRac = obterCatalogoOrdenadoRac();
+      renderizarItensDropdownOcorrencias(catalogoOrdenadoCacheRac);
     }
 
     window.addEventListener('DOMContentLoaded', function() {
@@ -844,8 +1024,7 @@
       document.getElementById('racData').value = hojeIso;
       document.getElementById('racSerie').value = "";
       document.getElementById('racAluno').innerHTML = '<option value="">Selecione a turma primeiro...</option>';
-      document.getElementById('racTipoOcorrencia').value = "";
-      document.getElementById('racGravidade').value = "Automático";
+      definirOcorrenciaSelecionadaRac("", "");
       document.getElementById('racObs').value = "";
       document.getElementById('molduraFotoRac').innerHTML = '<i class="bi bi-person-fill fs-1 text-secondary"></i>';
       document.getElementById('molduraFotoRac').classList.remove('com-foto');
@@ -1088,12 +1267,7 @@
       selAl.value = r.aluno;
       aoSelecionarAlunoRac();
 
-      const selTipo = document.getElementById('racTipoOcorrencia');
-      if (!Array.from(selTipo.options).some(o => o.value === r.ocorrencia)) {
-        selTipo.innerHTML += `<option value="${r.ocorrencia}" data-grav="${r.gravidade || ''}">${r.ocorrencia}</option>`;
-      }
-      selTipo.value = r.ocorrencia;
-      document.getElementById('racGravidade').value = r.gravidade || "GRAU I (INFRAÇÕES LEVES)";
+      definirOcorrenciaSelecionadaRac(r.ocorrencia, r.gravidade || "GRAU I (INFRAÇÕES LEVES)");
       document.getElementById('racObs').value = r.obs || "";
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
