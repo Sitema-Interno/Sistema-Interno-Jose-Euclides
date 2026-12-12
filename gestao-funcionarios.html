@@ -310,6 +310,7 @@
               <select id="funcPermissao" class="form-select fw-bold" required>
                 <option value="" id="optVazio">Selecione...</option>
                 <option value="Professor" id="optProfessor">Professor</option>
+              <option value="Funcionário" id="optFuncionario">Funcionário</option>
                 <option value="Administrador" id="optAdmin">Administrador</option>
                 <option value="Direção" id="optDirecao">Direção</option>
               </select>
@@ -441,10 +442,13 @@
     function aplicarTravaPermissaoDirecao() {
       const selPerm = document.getElementById('funcPermissao');
       if (isApenasDirecao && selPerm) {
-        selPerm.innerHTML = '<option value="Professor" selected>Professor (Fixo)</option>';
+        selPerm.innerHTML = `
+          <option value="Professor" selected>Professor</option>
+          <option value="Funcionário">Funcionário</option>
+        `;
         selPerm.value = 'Professor';
-        selPerm.disabled = true;
-        selPerm.classList.add('bg-light', 'fw-bold', 'text-success');
+        selPerm.disabled = false;
+        selPerm.classList.add('fw-bold', 'text-success');
       }
     }
 
@@ -821,7 +825,7 @@
         const clausulas = [
           {
             t: '1. DA NATUREZA CONFIDENCIAL E SENSÍVEL DOS DADOS ESCOLARES (LGPD & ECA)',
-            d: 'O aplicativo disponibiliza, exclusivamente para fins pedagógicos e administrativos internos, dados pessoais e sensíveis de estudantes protegidos pela Lei Geral de Proteção de Dados (Lei nº 13.709/2018 - LGPD) e pelo Estatuto da Criança e do Adolescente (ECA), incluindo fotografias 3x4, filiação, contatos telefônicos, endereço, CPF, matrícula, benefícios sociais (Bolsa Família e Pé-de-Meia), registros disciplinares (CRO), Busca Ativa e laudos médicos ou pareceres do Atendimento Educacional Especializado (AEE).'
+            d: 'O aplicativo disponibiliza, exclusivamente para fins pedagógicos e administrativos internos, dados pessoais e sensíveis de estudantes protegidos pela Lei Geral de Proteção de Dados (Lei nº 13.709/2018 - LGPD) e pelo Estatuto da Criança e do Adolescente (ECA), incluindo fotografias 3x4, filiação, contatos telefônicos, endereço, CPF, matrícula, benefícios sociais (Bolsa Família e Pé -de-Meia), registros disciplinares (CRO), Busca Ativa e laudos médicos ou pareceres do Atendimento Educacional Especializado (AEE).'
           },
           {
             t: '2. DA PROIBIÇÃO ABSOLUTA DE CAPTURA, EXPOSIÇÃO OU COMPARTILHAMENTO EXTERNO',
@@ -910,7 +914,10 @@
       btnSalvar.disabled = true;
       btnSalvar.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Salvando na Planilha...';
 
-      const permissaoEnviar = isApenasDirecao ? 'Professor' : document.getElementById('funcPermissao').value;
+      const permSelecionada = document.getElementById('funcPermissao').value;
+      const permissaoEnviar = isApenasDirecao
+        ? (permSelecionada === 'Funcionário' ? 'Funcionário' : 'Professor')
+        : permSelecionada;
       const payload = {
         action: 'salvarFuncionario',
         dados: {
@@ -970,6 +977,7 @@
       const selPerm = document.getElementById('funcPermissao');
       if (perm.includes('ADMIN')) selPerm.value = 'Administrador';
       else if (perm.includes('DIRE')) selPerm.value = 'Direção';
+      else if (perm.includes('FUNCION')) selPerm.value = 'Funcionário';
       else selPerm.value = 'Professor';
 
       document.getElementById('badgeEdicao').classList.remove('d-none');
