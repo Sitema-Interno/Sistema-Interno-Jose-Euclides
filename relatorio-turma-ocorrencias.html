@@ -261,7 +261,7 @@
           <h5 class="fw-bold m-0" style="color: var(--azul-primario);">
             <i class="bi bi-file-earmark-richtext-fill me-2"></i>Gerar Relatório de Ocorrências por Turma (Apenas Alunos com Ocorrência no Período)
           </h5>
-          <small class="text-muted">Gera o relatório com <b>exatamente 2 páginas (frente e verso) por aluno</b> apenas para os estudantes que possuem ocorrências no período/bimestre selecionado, com Foto 3×4 e rodapé com Aluno e PDT.</small>
+          <small class="text-muted">Gera o relatório com <b>paginação automática</b> (1 página quando couber, ou mais páginas apenas se necessário) para os estudantes com ocorrências no período/bimestre selecionado, com Foto 3×4 e assinaturas.</small>
         </div>
         <button type="button" class="btn btn-outline-primary btn-sm fw-bold" onclick="carregarConfiguracoesIniciaisRelatorio(true)">
           <i class="bi bi-arrow-clockwise me-1"></i>Recarregar Turmas
@@ -304,8 +304,8 @@
         <div class="col-6 col-md-2">
           <label class="form-label">Fim</label>
           <div class="d-flex gap-1">
-            <input type="date" id="relDataFim" class="form-control form-control-sm fw-bold" onchange="aoAlterarDataManualRelatorio()">
-            <button class="btn btn-danger px-3 fw-bold" id="btnGerarPdfTurma" onclick="gerarPdfTurmaDuasPaginasPorAluno()" title="Baixar PDF dos Alunos com Ocorrência (2 Páginas por Aluno)">
+            <input type="date" id="relDataFim" class= "form-control form-control-sm fw-bold" onchange="aoAlterarDataManualRelatorio()">
+            <button class="btn btn-danger px-3 fw-bold" id="btnGerarPdfTurma" onclick="gerarPdfTurmaDuasPaginasPorAluno()" title="Baixar PDF dos Alunos com Ocorrência">
               <i class="bi bi-file-earmark-pdf-fill"></i>
             </button>
           </div>
@@ -320,18 +320,18 @@
         <h5 class="fw-bold text-dark mt-2">Pronto para gerar relatórios com Fotos 3×4 (Apenas Alunos com Ocorrência)</h5>
         <p class="text-muted small mb-0">
           O sistema filtra automaticamente a turma para listar e imprimir <b>apenas os alunos que tiverem ocorrência registrada no período ou bimestre selecionado</b>.<br>
-          Cada aluno com ocorrência terá <b>2 páginas (frente e verso)</b> com Foto 3×4, notas de todos os bimestres e rodapé identificando o Aluno e o PDT.
+          O PDF ajusta automaticamente o número de páginas conforme a quantidade de ocorrências de cada aluno, trazendo Foto 3×4, notas por bimestre e assinaturas ao final.
         </p>
       </div>
 
       <div class="d-none" id="areaPreviaTurma">
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 pb-2 border-bottom">
           <div>
-            <span class="badge bg-primary fs-6 me-2" id="lblTurmaPrevia">-</span>
+            <span class="badge bg-primary fs-6 me-2" id="lblTurmaPrevia"> -</span>
             <span class="fw-bold text-dark" id="lblResumoPrevia">0 alunos com ocorrência no período</span>
           </div>
           <button class="btn btn-danger fw-bold px-4 shadow-sm" id="btnBaixarTodosComOcorrencia" onclick="gerarPdfTurmaDuasPaginasPorAluno()">
-            <i class="bi bi-file-earmark-pdf-fill me-2"></i>Baixar PDF dos Alunos com Ocorrência (2 Páginas por Aluno)
+            <i class="bi bi-file-earmark-pdf-fill me-2"></i>Baixar PDF dos Alunos com Ocorrência
           </button>
         </div>
 
@@ -775,8 +775,8 @@
               <span class="badge bg-danger fs-6">${ocorrenciasPeriodo.length}</span>
             </td>
             <td class="text-center">
-              <button class="btn btn-sm btn-outline-danger fw-bold py-1 px-2" title="Baixar PDF (2 Páginas) deste Aluno" onclick="gerarPdfTurmaDuasPaginasPorAluno('${al.nome.replace(/'/g, "\\'")}')">
-                <i class="bi bi-file-earmark-pdf-fill me-1"></i>2 Págs
+              <button class="btn btn-sm btn-outline-danger fw-bold py-1 px-2" title="Baixar PDF deste Aluno" onclick="gerarPdfTurmaDuasPaginasPorAluno('${al.nome.replace(/'/g, "\\'")}')">
+                <i class="bi bi-file-earmark-pdf-fill me-1"></i>PDF
               </button>
             </td>
           </tr>`;
@@ -846,7 +846,7 @@
       }
 
       Swal.fire({
-        title: 'Montando PDF (2 Páginas por Aluno)...',
+        title: 'Montando PDF dos Alunos...',
         html: `Gerando relatório apenas dos <b>${listaAlvo.length}</b> aluno(s) com ocorrência no período...`,
         allowOutsideClick: false,
         didOpen: () => Swal.showLoading()
@@ -869,24 +869,23 @@
 
       const { jsPDF } = window.jspdf;
       const doc = new jsPDF('portrait', 'mm', 'a4');
+      let primeiroAluno = true;
 
       for (let idxAl = 0; idxAl < listaAlvo.length; idxAl++) {
         const al = listaAlvo[idxAl];
         const infoProc = mapaDadosProcessadosPorAluno[al.nome];
         if (!infoProc || !infoProc.ocorrenciasPeriodo || infoProc.ocorrenciasPeriodo.length === 0) continue;
 
-        const paginaFrenteNum = (idxAl * 2) + 1;
-        const paginaVersoNum = (idxAl * 2) + 2;
-
-        if (idxAl > 0) {
+        if (!primeiroAluno) {
           doc.addPage('a4', 'portrait');
         }
+        primeiroAluno = false;
 
+        const paginaInicialAluno = doc.internal.getNumberOfPages();
         const foto3x4Pronta = al.foto ? await normalizarImagemParaPdfViaCanvas(al.foto, 300, 400) : null;
 
-        // PÁGINA 1 (FRENTE DO ALUNO)
-        doc.setPage(paginaFrenteNum);
-
+        // CABEÇALHO DO ALUNO
+        doc.setPage(paginaInicialAluno);
         doc.setDrawColor(21, 67, 140);
         doc.setLineWidth(0.5);
         doc.roundedRect(12, 10, 186, 46, 2, 2, 'S');
@@ -899,7 +898,6 @@
         doc.setFontSize(11);
         doc.setTextColor(21, 67, 140);
         doc.text("EEMTI DR. JOSÉ EUCLIDES FERREIRA GOMES JÚNIOR", 36, 17);
-
         doc.setFontSize(8.8);
         doc.setTextColor(30, 41, 59);
         doc.text(`FICHA DISCIPLINAR INDIVIDUAL — ANO LETIVO ${anoLetivo}`, 36, 22);
@@ -907,23 +905,31 @@
         doc.setFontSize(9.5);
         doc.setTextColor(15, 23, 42);
         doc.text(`ALUNO(A): ${al.nome}`, 15, 35);
-
         doc.setFont("helvetica", "bold");
         doc.setFontSize(8.2);
         doc.setTextColor(51, 65, 85);
-        doc.text(`SÉRIE / TURMA: ${serie}   |   PROFESSOR PDT: ${pdtTurma}`, 15, 40.5);
-        doc.text(`PERÍODO DA TABELA: ${nomePeriodo}   |   OCORRÊNCIAS NO PERÍODO: ${infoProc.ocorrenciasPeriodo.length}`, 15, 45.5);
+        doc.text(`SÉRIE / TURMA: ${serie} | PROFESSOR PDT: ${pdtTurma}`, 15, 40.5);
+        doc.text(`PERÍODO DA TABELA: ${nomePeriodo} | OCORRÊNCIAS NO PERÍODO: ${infoProc.ocorrenciasPeriodo.length}`, 15, 45.5);
 
         doc.setFillColor(239, 246, 255);
         doc.setDrawColor(147, 197, 253);
         doc.roundedRect(15, 48, 150, 6, 1, 1, 'FD');
         doc.setFontSize(7.6);
         doc.setTextColor(21, 67, 140);
-        const strNotasBim = infoProc.notasBimestres.length > 0
-          ? infoProc.notasBimestres.map(b => `${b.nome}: Nota ${formatarNotaBr(b.notaFixa)} (${b.qtd} oc.)`).join("   |   ")
-          : "1º Bim: 10,0   |   2º Bim: 10,0   |   3º Bim: 10,0   |   4º Bim: 10,0";
+
+        let strNotasBim = "";
+        if (typeof window.calcularQuatroBimestresCroDoAlunoEEMTI === 'function') {
+          const todasDoAluno = todasOcorrenciasDaTurma.filter(o => o.aluno === al.nome);
+          const calcCro = window.calcularQuatroBimestresCroDoAlunoEEMTI(todasDoAluno, listaBimestresEscola);
+          strNotasBim = `1º Bim: ${calcCro[1].nota1Casa} (${calcCro[1].qtdSomenteNoBimestre} oc.) | 2º Bim: ${calcCro[2].nota1Casa} (${calcCro[2].qtdSomenteNoBimestre} oc.) | 3º Bim: ${calcCro[3].nota1Casa} (${calcCro[3].qtdSomenteNoBimestre} oc.) | 4º Bim: ${calcCro[4].nota1Casa} (${calcCro[4].qtdSomenteNoBimestre} oc.)`;
+        } else {
+          strNotasBim = infoProc.notasBimestres.length > 0
+            ? infoProc.notasBimestres.map(b => `${b.nome}: Nota ${formatarNotaBr(b.notaFixa)} (${b.qtd} oc.)`).join(" | ")
+            : "1º Bim: 10,0 | 2º Bim: 10,0 | 3º Bim: 10,0 | 4º Bim: 10,0";
+        }
         doc.text(strNotasBim, 17, 52.1);
 
+        // Moldura Foto 3x4
         doc.setDrawColor(21, 67, 140);
         doc.setLineWidth(0.4);
         doc.roundedRect(168, 13, 27, 36, 1.5, 1.5, 'S');
@@ -940,67 +946,27 @@
           doc.setTextColor(140, 140, 140);
           doc.text("SEM FOTO 3x4", 181.5, 31, { align: "center" });
         }
-        doc.setFontSize(6);
-        doc.setTextColor(100, 116, 139);
-        doc.text(`Pág. 1/2 (Frente)`, 181.5, 53, { align: "center" });
 
         const ocs = infoProc.ocorrenciasPeriodo;
-        const qtdOcs = ocs.length;
-
-        let fontSizeDinamico = 8.0;
-        let cellPaddingDinamico = 2.0;
-        let maxCharsObs = 150;
-        let maxCharsOcorrencia = 110;
-
-        if (qtdOcs > 42) {
-          fontSizeDinamico = 5.3;
-          cellPaddingDinamico = 0.7;
-          maxCharsObs = 52;
-          maxCharsOcorrencia = 60;
-        } else if (qtdOcs > 32) {
-          fontSizeDinamico = 5.9;
-          cellPaddingDinamico = 0.95;
-          maxCharsObs = 65;
-          maxCharsOcorrencia = 72;
-        } else if (qtdOcs > 24) {
-          fontSizeDinamico = 6.5;
-          cellPaddingDinamico = 1.2;
-          maxCharsObs = 85;
-          maxCharsOcorrencia = 85;
-        } else if (qtdOcs > 15) {
-          fontSizeDinamico = 7.2;
-          cellPaddingDinamico = 1.5;
-          maxCharsObs = 115;
-          maxCharsOcorrencia = 95;
-        }
-
-        const corpoTabela = ocs.map((o, i) => {
-          const ocTxt = o.ocorrencia.length > maxCharsOcorrencia
-            ? o.ocorrencia.slice(0, maxCharsOcorrencia - 1) + '…'
-            : o.ocorrencia;
-          const obsTxt = o.obs
-            ? (o.obs.length > maxCharsObs ? o.obs.slice(0, maxCharsObs - 1) + '…' : o.obs)
-            : '-';
-          return [
-            i + 1,
-            o.data,
-            o.bimestre.replace('BIMESTRE', 'Bim.'),
-            ocTxt,
-            `${o.gravidade} (-${formatarNotaBr(o.desconto)} pt)`,
-            obsTxt,
-            o.professor
-          ];
-        });
+        const corpoTabela = ocs.map((o, i) => [
+          i + 1,
+          o.data,
+          o.bimestre.replace('BIMESTRE', 'Bim.'),
+          o.ocorrencia,
+          o.gravidade,
+          o.obs || '-',
+          o.professor
+        ]);
 
         doc.autoTable({
           startY: 59,
-          margin: { top: 22, bottom: 28, left: 12, right: 12 },
-          head: [['Nº', 'Data / Hora', 'Bim.', 'Ocorrência Registrada', 'Gravidade / Desc.', 'Observações', 'Professor / Servidor']],
+          margin: { top: 20, bottom: 25, left: 12, right: 12 },
+          head: [['Nº', 'Data / Hora', 'Bim.', 'Ocorrência Registrada', 'Gravidade', 'Observações', 'Professor / Servidor']],
           body: corpoTabela,
           theme: 'grid',
           styles: {
-            fontSize: fontSizeDinamico,
-            cellPadding: cellPaddingDinamico,
+            fontSize: 7.5,
+            cellPadding: 1.8,
             valign: 'middle',
             overflow: 'linebreak'
           },
@@ -1008,100 +974,65 @@
             fillColor: [21, 67, 140],
             textColor: 255,
             fontStyle: 'bold',
-            fontSize: Math.max(6.5, fontSizeDinamico)
+            fontSize: 7.5
           },
           columnStyles: {
             0: { cellWidth: 8, halign: 'center', fontStyle: 'bold' },
             1: { cellWidth: 25 },
             2: { cellWidth: 15, halign: 'center' },
             3: { cellWidth: 48, fontStyle: 'bold' },
-            4: { cellWidth: 28, halign: 'center' },
-            5: { cellWidth: 38 },
+            4: { cellWidth: 26, halign: 'center' },
+            5: { cellWidth: 40 },
             6: { cellWidth: 24 }
           },
           alternateRowStyles: { fillColor: [248, 250, 252] }
         });
 
-        while (doc.internal.getNumberOfPages() > paginaVersoNum) {
-          doc.deletePage(doc.internal.getNumberOfPages());
-        }
-        if (doc.internal.getNumberOfPages() < paginaVersoNum) {
+        // ASSINATURAS: só cria nova página se não couber na página atual!
+        let yAtual = (doc.lastAutoTable && doc.lastAutoTable.finalY) ? doc.lastAutoTable.finalY + 18 : 120;
+        if (yAtual > 262) {
           doc.addPage('a4', 'portrait');
-        }
-
-        // PÁGINA 2 (VERSO DO ALUNO)
-        doc.setPage(paginaVersoNum);
-        doc.setDrawColor(21, 67, 140);
-        doc.setLineWidth(0.4);
-        doc.line(12, 16, 198, 16);
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(8.2);
-        doc.setTextColor(21, 67, 140);
-        doc.text(`ALUNO(A): ${al.nome}   |   TURMA: ${serie}   |   PDT: ${pdtTurma}`, 12, 13.5);
-        doc.setFontSize(7.5);
-        doc.setTextColor(100, 116, 139);
-        doc.text(`Pág. 2/2 (Verso)`, 198, 13.5, { align: "right" });
-
-        const paginaFinalTabela = doc.lastAutoTable ? doc.lastAutoTable.pageNumber : paginaFrenteNum;
-        let yAssinaturas = 254;
-
-        if (paginaFinalTabela === paginaFrenteNum) {
-          doc.setDrawColor(203, 213, 225);
-          doc.setFillColor(248, 250, 252);
-          doc.roundedRect(12, 24, 186, 55, 2, 2, 'FD');
-          doc.setFont("helvetica", "bold");
-          doc.setFontSize(9);
-          doc.setTextColor(21, 67, 140);
-          doc.text("PARECER PEDAGÓGICO / ENCAMINHAMENTOS DO PDT E GESTÃO ESCOLAR:", 16, 31);
-
-          doc.setDrawColor(203, 213, 225);
-          for (let l = 40; l <= 72; l += 8) {
-            doc.line(16, l, 194, l);
-          }
-          yAssinaturas = 115;
+          yAtual = 40;
         }
 
         doc.setDrawColor(100, 116, 139);
         doc.setLineWidth(0.35);
-        doc.line(16, yAssinaturas, 98, yAssinaturas);
-        doc.line(112, yAssinaturas, 194, yAssinaturas);
+        doc.line(16, yAtual, 98, yAtual);
+        doc.line(112, yAtual, 194, yAtual);
 
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(7.8);
+        doc.setFontSize(8);
         doc.setTextColor(30, 41, 59);
-        doc.text(`PDT: ${pdtTurma}`, 57, yAssinaturas + 4.5, { align: "center" });
-        doc.text(`ALUNO(A) / RESPONSÁVEL: ${al.nome}`, 153, yAssinaturas + 4.5, { align: "center" });
+        doc.text("FUNCIONÁRIO / GESTÃO", 57, yAtual + 4.5, { align: "center" });
+        doc.text("RESPONSÁVEL PELO(A) ALUNO(A)", 153, yAtual + 4.5, { align: "center" });
 
-        // RODAPÉ OFICIAL COM O NOME DO ALUNO E DO PDT NAS 2 PÁGINAS
-        [paginaFrenteNum, paginaVersoNum].forEach((numPag, idxP) => {
-          doc.setPage(numPag);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(7);
+        doc.setTextColor(100, 116, 139);
+        doc.text("Assinatura do Servidor / Gestão Escolar", 57, yAtual + 8.5, { align: "center" });
+        doc.text(`Responsável por ${al.nome}`, 153, yAtual + 8.5, { align: "center" });
+
+        // RODAPÉ EM TODAS AS PÁGINAS GERADAS PARA ESTE ALUNO
+        const paginaFinalAluno = doc.internal.getNumberOfPages();
+        const totalPagsAluno = paginaFinalAluno - paginaInicialAluno + 1;
+
+        for (let p = paginaInicialAluno; p <= paginaFinalAluno; p++) {
+          doc.setPage(p);
           doc.setDrawColor(203, 213, 225);
           doc.setLineWidth(0.3);
           doc.line(12, 283, 198, 283);
-
           doc.setFont("helvetica", "bold");
           doc.setFontSize(7.3);
           doc.setTextColor(21, 67, 140);
-          doc.text(
-            `ALUNO(A): ${al.nome}   |   PDT: ${pdtTurma}   |   TURMA: ${serie}`,
-            12,
-            287.5
-          );
-
+          doc.text(`ALUNO(A): ${al.nome} | PDT: ${pdtTurma} | TURMA: ${serie}`, 12, 287.5);
           doc.setFont("helvetica", "normal");
           doc.setFontSize(7);
           doc.setTextColor(100, 116, 139);
-          doc.text(
-            `Pág. ${idxP + 1} de 2`,
-            198,
-            287.5,
-            { align: "right" }
-          );
-        });
+          doc.text(`Pág. ${p - paginaInicialAluno + 1} de ${totalPagsAluno}`, 198, 287.5, { align: "right" });
+        }
       }
 
       Swal.close();
-
       const sufixoArq = nomeAlunoUnico
         ? nomeAlunoUnico.replace(/\s+/g, '_')
         : `Turma_${serie.replace(/\s+/g, '_')}`;
