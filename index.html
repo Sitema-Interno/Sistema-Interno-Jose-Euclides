@@ -535,6 +535,7 @@
     if (!usuarioLogado) window.location.href = 'login.html';
   </script>
 </head>
+
 <body>
   <!-- CENÁRIO TEMÁTICO DE FUNDO (MALHA DE COLMEIAS + ÍCONES DOS MÓDULOS ESCOLARES) -->
   <div class="bg-thematic-scene" aria-hidden="true">
@@ -724,7 +725,7 @@
         <div class="hex-node" onclick="selecionarTopicoColmeia(this, 'ALUNOS')">
           <svg class="hex-border-svg" viewBox="0 0 200 173.2" preserveAspectRatio="none"><polygon points="50,3 150,3 197,86.6 150,170.2 50,170.2 3,86.6"></polygon></svg>
           <div class="hex-inner">
-            <svg class="hex-svg-modern" viewBox="0 0 64 64">
+            <svg class="hex-svg-modern" viewBox="0 0 64 64" >
               <circle class="svg-shape-bg" cx="24" cy="24" r="8"/>
               <circle class="svg-shape-bg" cx="42" cy="26" r="7"/>
               <circle class="svg-line" cx="24" cy="24" r="8"/>
@@ -827,7 +828,8 @@
           { titulo: "Pontuação das Ocorrências", desc: "Pesos e catálogo do CRO.", link: "gestao-pontuacao.html", icone: "bi-sliders" },
           { titulo: "Ambiente / Material", desc: "Cadastro de espaços e equipamentos.", link: "gestao-ambiente.html", icone: "bi-building-gear" },
           { titulo: "Acompanhamento Pedagógico", desc: "Observação de aula (Exclusivo Administrador).", link: "acompanhamento.html", icone: "bi-clipboard2-check-fill", apenasAdmin: true },
-          { titulo: "Auditoria do Sistema", desc: "Histórico e restauração em 1 clique (Exclusivo Administrador).", link: "auditoria.html", icone: "bi-shield-lock-fill", apenasAdmin: true }
+          { titulo: "Auditoria do Sistema", desc: "Histórico e restauração em 1 clique (Exclusivo Administrador).", link: "auditoria.html", icone: "bi-shield-lock-fill", apenasAdmin: true },
+          { titulo: "Virada de Ano Letivo (Backup)", desc: "Arquivar o ano anterior no Drive e zerar abas para o novo ano (Disponível em Janeiro • Exclusivo Administrador).", link: "javascript:abrirModalViradaDeAno()", icone: "bi-archive-fill", apenasAdmin: true, apenasJaneiro: true }
         ]
       },
       RESERVAS: {
@@ -966,9 +968,13 @@
       let html = '';
       const isPdtAtivo = usuarioLogadoEhPdtCadastrado();
 
+      const hojeJanCheck = new Date();
+      const estaEmJaneiro = (hojeJanCheck.getMonth() === 0 && hojeJanCheck.getDate() >= 1 && hojeJanCheck.getDate() <= 31);
+
       config.itens.forEach(item => {
         const bloqueadoParaDirecao = (item.apenasAdmin === true && perfilLogadoUpper !== 'ADMINISTRADOR');
         const bloqueadoNaoPdt = (item.apenasPdtOuGestao === true && !isPdtAtivo);
+        const bloqueadoForaJaneiro = (item.apenasJaneiro === true && !estaEmJaneiro);
 
         if (bloqueadoParaDirecao) {
           html += `
@@ -988,6 +994,17 @@
                 <div class="sub-card-icon" style="background: #64748b;"><i class="bi bi-lock-fill"></i></div>
                 <div>
                   <div class="fw-bold" style="font-size: 0.9rem;">${item.titulo} <span class="badge bg-secondary ms-1">Exclusivo PDT</span></div>
+                  <div class="text-muted" style="font-size: 0.75rem;">${item.desc}</div>
+                </div>
+              </div>
+            </div>`;
+        } else if (bloqueadoForaJaneiro) {
+          html += `
+            <div class="col-12 col-md-6">
+              <div class="sub-card-link bloqueado-card" style="pointer-events: none;" aria-disabled="true" title="Disponível somente de 01/01 a 31/01">
+                <div class="sub-card-icon" style="background: #64748b;"><i class="bi bi-lock-fill"></i></div>
+                <div>
+                  <div class="fw-bold" style="font-size: 0.9rem;">${item.titulo} <span class="badge bg-secondary ms-1">Disponível em Janeiro</span></div>
                   <div class="text-muted" style="font-size: 0.75rem;">${item.desc}</div>
                 </div>
               </div>
@@ -1024,6 +1041,205 @@
       document.getElementById('painelSubitensTopico').style.display = 'none';
       document.querySelectorAll('.hex-node').forEach(el => el.classList.remove('ativo'));
     }
+
+    // =========================================================
+    // MÓDULO DE VIRADA DE ANO LETIVO (EXCLUSIVO JANEIRO + AVISO A CADA 5 DIAS)
+    // =========================================================
+    function estaNaJanelaDeJaneiro() {
+      const hoje = new Date();
+      return hoje.getMonth() === 0 && hoje.getDate() >= 1 && hoje.getDate() <= 31;
+    }
+
+    window.abrirModalViradaDeAno = async function() {
+      const uLog = JSON.parse(localStorage.getItem('usuarioLogado') || '{}');
+      const perm = String(uLog.permissao || uLog.usuario?.role || uLog.role || '').toUpperCase();
+      const nomeAutor = String(uLog.nome || uLog.usuario?.nome || uLog.col1 || 'ADMINISTRADOR').trim().toUpperCase();
+
+      if (!perm.includes('ADMIN')) {
+        return Swal.fire('Acesso Negado', 'A Virada de Ano Letivo é exclusiva para o perfil Administrador.', 'error');
+      }
+
+      if (!estaNaJanelaDeJaneiro()) {
+        return Swal.fire(
+          'Fora do Período Permitido',
+          'O backup de Virada de Ano Letivo fica disponível apenas durante o mês de Janeiro (01/01 a 31/01).',
+          'info'
+        );
+      }
+
+      const anoAnterior = String(new Date().getFullYear() - 1);
+
+      const { value: formVirada } = await Swal.fire({
+        title: '<span style="color:#15438c;font-weight:800;"><i class="bi bi-archive-fill me-2"></i>Virada de Ano Letivo (' + anoAnterior + ')</span>',
+        html: `
+          <div class="text-start small mt-2">
+            <div class="alert alert-warning py-2 px-3 mb-3">
+              <b>O que o sistema vai fazer:</b>
+              <ul class="mb-0 ps-3 mt-1">
+                <li>Criar uma cópia completa da planilha de <b>${anoAnterior}</b> na pasta <b>BACKUPS_EEMTI</b> no Google Drive.</li>
+                <li>Registrar o arquivo na aba <b>ANOS_ARQUIVADOS</b> para consultas históricas futuras.</li>
+                <li>Zerar as abas operacionais (<i>Reservas, Ocorrências CRO, Atendimentos, Frequências, Atividades, Alimentação e Auditoria</i>) para o novo ano.</li>
+                <li><b>Mantém intactos:</b> Usuários, PDT, Séries, Alunos, Disciplinas, Biblioteca e Configurações.</li>
+              </ul>
+            </div>
+
+            <div class="mb-3">
+              <label class="form-label fw-bold mb-1">Ano Letivo que está sendo arquivado *</label>
+              <input type="number" id="swalAnoEncerrado" class="form-control fw-bold bg-light" value="${anoAnterior}" readonly>
+            </div>
+
+            <div class="form-check mb-3">
+              <input class="form-check-input" type="checkbox" id="swalZerarEletivas">
+              <label class="form-check-label fw-semibold text-dark" for="swalZerarEletivas">
+                Também zerar abas de Eletivas e Notas de Eletivas <span class="text-muted">(desmarcado = mantém histórico de eletivas cursadas)</span>
+              </label>
+            </div>
+
+            <div class="mb-1">
+              <label class="form-label fw-bold text-danger mb-1">Digite <b>CONFIRMAR</b> para autorizar:</label>
+              <input type="text" id="swalConfirmacaoVirada" class="form-control fw-bold text-uppercase" placeholder="CONFIRMAR">
+            </div>
+          </div>
+        `,
+        showCancelButton: true,
+        confirmButtonColor: '#dc2626',
+        cancelButtonColor: '#64748b',
+        confirmButtonText: '<i class="bi bi-cloud-check-fill me-1"></i>Executar Backup da Virada',
+        cancelButtonText: 'Cancelar',
+        preConfirm: () => {
+          const anoEncerrado = document.getElementById('swalAnoEncerrado').value.trim();
+          const zerarEletivas = document.getElementById('swalZerarEletivas').checked;
+          const confTxt = document.getElementById('swalConfirmacaoVirada').value.trim().toUpperCase();
+          if (confTxt !== 'CONFIRMAR') {
+            Swal.showValidationMessage('Digite a palavra CONFIRMAR para prosseguir.');
+            return false;
+          }
+          return { anoEncerrado, zerarEletivas };
+        }
+      });
+
+      if (!formVirada) return;
+
+      Swal.fire({
+        title: 'Executando Virada de Ano...',
+        html: 'Criando backup oficial de ' + formVirada.anoEncerrado + ' no Google Drive e preparando o sistema para o novo ano...',
+        allowOutsideClick: false,
+        didOpen: () => Swal.showLoading()
+      });
+
+      try {
+        const res = await fetch(API_INDEX_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'executarViradaDeAno',
+            anoEncerrado: formVirada.anoEncerrado,
+            zerarEletivas: formVirada.zerarEletivas,
+            usuarioLogado: nomeAutor
+          })
+        });
+        const resp = await res.json();
+
+        if (resp && (resp.success || resp.jaArquivado)) {
+          // Marca o ano como arquivado para o aviso não aparecer mais até janeiro do próximo ano
+          localStorage.setItem('virada_ano_concluida_' + formVirada.anoEncerrado, 'SIM');
+
+          if (resp.success) {
+            Object.keys(localStorage).forEach(k => {
+              if (k.startsWith('cache_req_') || k.startsWith('cache_rac_todas_ocorrencias') || k.startsWith('cache_alimentacao_')) {
+                localStorage.removeItem(k);
+              }
+            });
+
+            await Swal.fire({
+              icon: 'success',
+              title: 'Virada de Ano Concluída!',
+              html: `
+                <div class="text-start small">
+                  <p class="mb-2">${resp.msg}</p>
+                  <p class="mb-2"><b>Abas zeradas:</b> ${(resp.abasZeradas || []).join(', ')}</p>
+                  ${resp.urlBackup ? `<a href="${resp.urlBackup}" target="_blank" class="btn btn-sm btn-outline-primary fw-bold w-100 mt-1"><i class="bi bi-box-arrow-up-right me-1"></i>Abrir Planilha de Backup (${resp.anoArquivado}) no Drive</a>` : ''}
+                </div>
+              `,
+              confirmButtonColor: '#15438c'
+            });
+          } else {
+            Swal.fire('Já Arquivado', resp.error, 'info');
+          }
+        } else {
+          Swal.fire('Atenção', (resp && resp.error) || 'Não foi possível concluir a virada de ano.', 'warning');
+        }
+      } catch (err) {
+        Swal.fire('Erro', 'Falha na comunicação com o servidor: ' + err.message, 'error');
+      }
+    };
+
+    // =========================================================
+    // VERIFICAÇÃO AUTOMÁTICA DE AVISO EM JANEIRO (A CADA 5 DIAS)
+    // =========================================================
+    (async function verificarLembreteViradaDeAnoJaneiro() {
+      // 1. Só roda para Administrador e somente durante Janeiro
+      if (perfilLogadoUpper !== 'ADMINISTRADOR') return;
+      if (!estaNaJanelaDeJaneiro()) return;
+
+      const anoAnterior = String(new Date().getFullYear() - 1);
+      const chaveConcluido = 'virada_ano_concluida_' + anoAnterior;
+      const chaveUltimoAviso = 'virada_ano_ultimo_aviso_ts_' + anoAnterior;
+
+      // 2. Se já foi concluído localmente, não incomoda mais
+      if (localStorage.getItem(chaveConcluido) === 'SIM') return;
+
+      // 3. Verifica a regra dos 5 dias desde o último lembrete exibido
+      const agoraTs = Date.now();
+      const cincoDiasMs = 5 * 24 * 60 * 60 * 1000;
+      const ultimoAvisoTs = Number(localStorage.getItem(chaveUltimoAviso) || '0');
+      if (ultimoAvisoTs > 0 && (agoraTs - ultimoAvisoTs) < cincoDiasMs) {
+        return;
+      }
+
+      // 4. Confirma na planilha (aba ANOS_ARQUIVADOS) se o backup já foi feito em outro dispositivo
+      if (navigator.onLine) {
+        try {
+          const res = await fetch(API_INDEX_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'listarAnosArquivados' })
+          });
+          const dados = await res.json();
+          if (dados && dados.success && Array.isArray(dados.arquivados)) {
+            const jaFeitoNoServidor = dados.arquivados.some(item => String(item.ano).trim() === anoAnterior);
+            if (jaFeitoNoServidor) {
+              localStorage.setItem(chaveConcluido, 'SIM');
+              return;
+            }
+          }
+        } catch (e) {}
+      }
+
+      // 5. Registra o momento do aviso (próximo aviso só daqui a 5 dias se não fizer agora)
+      localStorage.setItem(chaveUltimoAviso, String(agoraTs));
+
+      const rAviso = await Swal.fire({
+        icon: 'info',
+        title: '<span style="color:#15438c;font-weight:800;">Lembrete: Backup da Virada (' + anoAnterior + ')</span>',
+        html: `
+          <div class="text-start small mt-2">
+            <p class="mb-2">O backup de encerramento do ano letivo <b>${anoAnterior}</b> ainda não foi realizado.</p>
+            <p class="mb-0 text-muted">O botão <b>Virada de Ano Letivo (Backup)</b> está disponível dentro de <b>Gestão</b> até o dia <b>31 de Janeiro</b>. Após concluir, este aviso não será mais exibido até janeiro do próximo ano.</p>
+          </div>
+        `,
+        showCancelButton: true,
+        confirmButtonColor: '#15438c',
+        cancelButtonColor: '#64748b',
+        confirmButtonText: '<i class="bi bi-archive-fill me-1"></i>Fazer Backup Agora',
+        cancelButtonText: 'Lembrar em 5 dias'
+      });
+
+      if (rAviso.isConfirmed) {
+        window.abrirModalViradaDeAno();
+      }
+    })();
   </script>
+
 </body>
 </html>
